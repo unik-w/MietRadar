@@ -8,6 +8,7 @@ import traceback
 from dotenv import load_dotenv
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.action_chains import ActionChains
+from selenium.webdriver.common.keys import Keys
 from selenium.common.exceptions import NoSuchElementException, TimeoutException
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
@@ -368,6 +369,101 @@ def init_driver_and_login():
     return driver
 
 
+# Phrases indicating a listing should be skipped — short-term/temporary
+# rentals and women-only WGs. Text-pattern based against the listing
+# description, since WG-Gesucht doesn't expose these as clean structured
+# fields the way IS24 does. Listings on WG-Gesucht are sometimes written in
+# English (esp. sublets aimed at expats/exchange students), so both
+# languages are covered — a German-only list missed a real listing whose
+# text was "subletting my apartment for 3 weeks".
+_WOMEN_ONLY_KEYWORDS = [
+    "nur für frauen", "nur frauen", "nur weiblich", "ausschließlich weiblich",
+    "reine frauen-wg", "reine mädels-wg", "frauen-wg", "frauenwg", "mädels-wg",
+    "nur mädels", "nur für mädchen", "mädchen-wg", "girls only",
+    "women only", "female only", "only females", "only women",
+]
+_SHORT_TERM_KEYWORDS = [
+    "zwischenmiete", "zwischenmieter", "kurzzeitmiete", "kurzzeit-wg",
+    "kurzfristig", "kurzzeitig",
+    "subletting", "sublet", "sub-let", "sub let", "short-term", "short term",
+    "temporary stay", "temp stay", "no extension",
+]
+# Explicit duration counts — checks both months and weeks, since a listing
+# stated in weeks (e.g. "3 weeks") is even shorter than the month-based
+# threshold and wouldn't match a months-only pattern at all.
+_MONTH_RANGE_RE = re.compile(r"(\d+)\s*(?:[-–]\s*(\d+))?\s*(?:monat|month)", re.IGNORECASE)
+_WEEK_RANGE_RE = re.compile(r"(\d+)\s*(?:[-–]\s*(\d+))?\s*(?:woche|week)", re.IGNORECASE)
+
+
+def _check_listing_exclusions(description):
+    """
+    Returns a human-readable skip reason, or None if the listing is fine.
+    """
+    if not description:
+        return None
+    desc_lower = description.lower()
+
+    for kw in _WOMEN_ONLY_KEYWORDS:
+        if kw in desc_lower:
+            return f"women-only listing (matched '{kw}')"
+
+    for kw in _SHORT_TERM_KEYWORDS:
+        if kw in desc_lower:
+            return f"short-term/temporary listing (matched '{kw}')"
+
+    # Explicit month counts (e.g. "für 3 Monate", "1-3 Monate befristet",
+    # "3 months") — only flag short ranges, not e.g. "mindestens 12 Monate".
+    for match in _MONTH_RANGE_RE.finditer(desc_lower):
+        nums = [int(n) for n in match.groups() if n]
+        if nums and max(nums) <= 3:
+            return f"short-term listing ('{match.group(0).strip()}')"
+
+    # Any explicit week count is almost always short-term (3 months ≈ 13 weeks).
+    for match in _WEEK_RANGE_RE.finditer(desc_lower):
+        nums = [int(n) for n in match.groups() if n]
+        if nums and max(nums) <= 13:
+            return f"short-term listing ('{match.group(0).strip()}')"
+
+    return None
+
+
+def _check_availability_window(driver):
+    """
+    Returns a human-readable skip reason if the listing's structured
+    "frei ab" / "frei bis" dates span 3 months or less, or None otherwise.
+    This catches short-term listings that don't say so in any wording at
+    all (dates only) — language-independent, unlike the keyword check above.
+    """
+    from datetime import datetime
+
+    frei_ab = frei_bis = None
+    try:
+        labels = driver.find_elements(By.CSS_SELECTOR, "span.section_panel_detail")
+        for label in labels:
+            label_text = label.text.strip().lower()
+            if "frei ab" not in label_text and "frei bis" not in label_text:
+                continue
+            try:
+                row = label.find_element(By.XPATH, "ancestor::div[contains(@class,'row')][1]")
+                value_el = row.find_element(By.CSS_SELECTOR, "span.section_panel_value")
+                parsed = datetime.strptime(value_el.text.strip(), "%d.%m.%Y")
+            except Exception:
+                continue
+            if "frei ab" in label_text:
+                frei_ab = parsed
+            else:
+                frei_bis = parsed
+    except Exception:
+        pass
+
+    if frei_ab and frei_bis:
+        days = (frei_bis - frei_ab).days
+        if days <= 95:  # ~3 months
+            return f"short-term listing (available {frei_ab.date()} to {frei_bis.date()}, {days} days)"
+
+    return None
+
+
 def submit_app(driver, ref):
     """
     Given an already logged-in driver, extract poster name, and send a personalised message.
@@ -380,9 +476,9 @@ def submit_app(driver, ref):
         poster_name = extract_poster_name(driver, ref)
         
         # Skip known commercial agencies / booking platforms
-        if poster_name.lower() in ["housinganywhere", "uniplaces", "spotahome", "medici", "spacest"]:
+        if poster_name.lower() in ["uniplaces", "spotahome", "medici"]:
             print(f"  ⏭  Skipping commercial agency/partner ad: {poster_name}")
-            return
+            return False
 
         # ── 4. Navigate to the message-sending page ──────────────────────────
         # URL format: /nachricht-senden/<full-listing-slug>
@@ -479,6 +575,11 @@ def submit_app(driver, ref):
             if not description.strip():
                 print("  ⚠️  Could not extract listing description — message will fall back to the plain template (no LLM paragraph).")
 
+            exclusion_reason = _check_listing_exclusions(description) or _check_availability_window(driver)
+            if exclusion_reason:
+                print(f"  ⏭  Skipping — {exclusion_reason}")
+                return False
+
             # Return to the message page
             driver.get(current_msg_url)
             random_sleep(1, 2)
@@ -496,6 +597,23 @@ def submit_app(driver, ref):
                 message = template.replace(" {name}", "").replace("{name}", "")
 
         print(f"  📝 Addressing message to: {poster_name or '(unknown name)'}")
+
+        # Guarantee an empty field before typing — WG-Gesucht can restore a
+        # leftover draft in this textarea (e.g. from a prior interrupted run),
+        # and .clear() alone doesn't reliably reset it on this Angular-driven
+        # form. Select-all + delete first, then verify it's actually empty —
+        # typing on top of unnoticed leftover text produces a garbled,
+        # duplicated message that still gets sent for real.
+        text_area.click()
+        random_sleep(0.2, 0.4)
+        text_area.send_keys(Keys.COMMAND, "a")
+        text_area.send_keys(Keys.DELETE)
+        text_area.clear()
+        random_sleep(0.2, 0.4)
+        if text_area.get_attribute("value").strip():
+            print("  ⚠️  Textarea still had content after clearing — aborting send to avoid a garbled message.")
+            return False
+
         # Type it out like a human would, but paced to take ~25s regardless of
         # message length (a fixed per-char delay would take 2+ minutes on long
         # messages, which is unnecessarily slow).
@@ -511,12 +629,33 @@ def submit_app(driver, ref):
             )
             human_move_and_click(driver, submit_btn)
             random_sleep(2, 3)
-            print("  ✅ Message sent successfully!")
+
+            # A click not throwing an exception doesn't mean WG-Gesucht actually
+            # accepted the message. This is an Angular SPA that doesn't fully
+            # reset DOM state between actions — a blanket page-wide search for
+            # "erfolgreich kontaktiert" can false-positive on a banner left
+            # over from an earlier, unrelated successful contact still
+            # lingering in memory. Require the specific poster's name right
+            # next to it, matching the exact pattern WG-Gesucht actually shows
+            # ("<Name> wurde erfolgreich kontaktiert!").
+            success_pattern = f"{poster_name} wurde erfolgreich kontaktiert"
+            if poster_name and success_pattern in driver.page_source:
+                print("  ✅ Message sent successfully!")
+                return True
+            elif "temporär nicht verfügbar" in driver.page_source:
+                print(f"  ❌ WG-Gesucht reported a temporary service error — message NOT sent. Current URL: {driver.current_url}")
+                return False
+            else:
+                print(f"  ❌ Send click completed but no confirmation banner found for '{poster_name}' — message was NOT confirmed sent. Current URL: {driver.current_url}")
+                return False
         except NoSuchElementException:
             print("  ❌ Submit button not found!")
+            return False
 
     except FileNotFoundError:
         print("  ❌ message.txt not found!")
+        return False
     except Exception as e:
         print(f"  ❌ Unexpected error: {e}")
         print("".join(traceback.TracebackException.from_exception(e).format()))
+        return False

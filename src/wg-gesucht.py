@@ -85,7 +85,7 @@ def scrape_site(driver=None):
             try:
                 card_text = card.text.lower()
                 # Exclude commercial platforms immediately
-                if not any(x in card_text for x in ["housinganywhere", "spacest", "medici", "spotahome", "uniplaces"]):
+                if not any(x in card_text for x in ["medici", "spotahome", "uniplaces"]):
                     a = card.find_element(By.CSS_SELECTOR, 'h2.truncate_title a')
                     link = a.get_attribute('href')
                     if link and ("wg-zimmer" in link or "wohnungen" in link or "haeuser" in link):
@@ -166,15 +166,24 @@ if __name__ == "__main__":
                 
                     for new in diff_id:
                         print("Sending message to: ", new)
-                        submit_wg.submit_app(driver, new)
-                    
-                        # Log as processed instantly, so if we crash or skip (e.g. HousingAnywhere), 
-                        # we don't ever revisit this ID in the future.
+                        success = submit_wg.submit_app(driver, new)
+
+                        # Blacklist every attempted ID regardless of outcome, so
+                        # we don't ever revisit it in the future — but only
+                        # record it in the sent-audit log if it was actually
+                        # confirmed sent. Logging every attempt as "sent"
+                        # unconditionally (the old behaviour) made the audit
+                        # trail claim messages went out that never did.
                         wg_sent_req_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "wg_sent_request.dat")
-                        with open(wg_sent_req_path, "a") as text_file, open(wg_diff_path, "a") as text_file1:
-                            text_file.write("ID: %s \n" % new)
-                            text_file.write(str(datetime.now()) + '\n')
+                        with open(wg_diff_path, "a") as text_file1:
                             text_file1.write(str(new) + '\n')
+
+                        if success:
+                            with open(wg_sent_req_path, "a") as text_file:
+                                text_file.write("ID: %s \n" % new)
+                                text_file.write(str(datetime.now()) + '\n')
+                        else:
+                            print(f"  ⚠️  Not logged as sent — send was not confirmed for {new}.")
                         
                     sleep_time = 0  # Skip sleep if we just processed new offers
                 else:
