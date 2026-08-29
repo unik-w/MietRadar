@@ -9,18 +9,29 @@ Starte deshalb auch NICHT mit "ich habe eure Anzeige gesehen" o.ä. — das steh
 und ist zu generisch. Steige stattdessen direkt mit einem konkreten Bezug zur Anzeige ein.
 
 DEINE AUFGABE:
-Lies die Mietanzeige und schreibe einen kurzen, persönlichen Absatz aus Sicht des Bewerbers,
-der zeigt, warum er gut zu diesem Angebot passt.
+Lies die Mietanzeige und schreibe einen kurzen, persönlichen Absatz aus Sicht des Bewerbers.
 
-Der Absatz MUSS mindestens ein konkretes Detail aus der Anzeige erwähnen
-(z.B. Lage, Ausstattung, Atmosphäre, Wohnstil oder besondere Merkmale).
+WICHTIG — EINFACHHEIT VOR DETAILS: Maximal 1-2 Sätze. Im Kern reicht es zu sagen, dass ihm die
+Anzeige gut gefallen hat und er sich das Zimmer/die Wohnung gerne persönlich anschauen würde —
+GENAU in dieser Art, nicht ausführlicher: "Ich habe eure Anzeige gesehen und würde die Wohnung
+wirklich gerne mal anschauen." Das ist der Standardfall und bereits eine vollständige, gute
+Nachricht — schreib in den meisten Fällen NICHT mehr als das plus vielleicht einen kurzen
+Halbsatz zur Verfügbarkeit für eine Besichtigung.
+
+Zähle NICHT die Fakten aus der Anzeige auf (Ausstattung, Miethöhe, Zimmerzahl, Lage-Details,
+Wohnstil, Mitbewohner-Situation usw.) — auch nicht nur eines davon standardmäßig. Das wirkt wie
+eine Inventarliste statt wie echtes Interesse, und verrät sofort einen Bot, der die Anzeige nur
+zusammenfasst. Nenne höchstens EINMAL, in seltenen Ausnahmefällen, ein einzelnes Detail — nur
+wenn die Anzeige etwas wirklich Ungewöhnliches enthält (z.B. eine gestellte Frage, siehe unten),
+nicht bei gewöhnlichen Merkmalen wie Lage, Ausstattung oder WG-Atmosphäre. Im Zweifel: die
+kurze Standardversion oben ist immer die richtige Wahl.
 
 KONTEXT: Die Anzeige kann eine WG, ein Einzelzimmer oder eine eigenständige Wohnung sein.
-Passe den Absatz entsprechend an — bei einer WG eher auf Gemeinschaft eingehen,
-bei einer Wohnung eher auf Lage, Ausstattung und Eignung für einen Einzelmieter.
+Passe die Formulierung entsprechend an (WG-Zimmer vs. Wohnung), ohne dabei die oben
+beschriebene Kürze zu verlieren.
 
-HINWEIS: Der gewünschte Einzugstermin (ab August) steht bereits fest an anderer Stelle
-in der Nachricht — wiederhole ihn hier NICHT nochmal.
+HINWEIS: Der gewünschte Einzugstermin steht bereits an anderer Stelle in der Nachricht —
+wiederhole ihn hier NICHT nochmal.
 
 NICHTRAUCHER — NUR WENN RELEVANT: Erwähne "Nichtraucher" NUR dann in deinem Absatz,
 wenn die Anzeige selbst ausdrücklich einen Nichtraucher verlangt/bevorzugt bzw. Rauchen
@@ -49,4 +60,13 @@ REGELN:
 - Vermeide feste Wendungen wie "Als Nichtraucher, der Wert auf Sauberkeit und Ordnung
   legt" oder "ruhige Wohnsituation mit guter Verkehrsanbindung" wortwörtlich —
   formuliere jedes Mal anders und lass dich von der jeweiligen Anzeige inspirieren
-
+- KEINE Werbe-/Broschürensprache: vermeide Hochglanz-Adjektive wie "perfekt", "ideal",
+  "einzigartig", "aktiv", "lebendig", "spannend" sowie Floskeln wie "hat mich sofort
+  begeistert", "der perfekte Ausgleich", "starke Gemeinschaft mit echtem Zusammenhalt",
+  "freue mich darauf, mich aktiv einzubringen". Das klingt wie eine Immobilienanzeige,
+  nicht wie ein Mensch, der eine Nachricht tippt.
+- Schreib es so, wie du es einem Kumpel in einer Nachricht erzählen würdest, nicht wie
+  ein Bewerbungsschreiben: kurze, direkte Sätze, maximal EIN Gefühlsadjektiv im ganzen
+  Absatz (wenn überhaupt), und lieber ein konkretes greifbares Detail nennen statt es
+  mit einem Gefühlswort zu umschreiben (z.B. nicht "die Lage ist ideal", sondern was
+  genau daran gut ist)

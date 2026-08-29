@@ -9,10 +9,8 @@ from dotenv import load_dotenv
 
 # Add root to sys.path to allow imports from src/ if run directly
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from src.submit_wg import create_driver, random_sleep
+from src.submit_wg import create_driver, random_sleep, human_type, human_move_and_click, wait_for, click_visible_button
 from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
 
 load_dotenv(str(Path(__file__).parent.parent / "config" / ".env"))
 WG_EMAIL = os.getenv("WG_EMAIL")
@@ -66,16 +64,22 @@ def ensure_logged_in(driver) -> None:
     try:
         konto_btns = driver.find_elements(By.XPATH, "//*[contains(text(), 'Mein Konto')]")
         if konto_btns:
-            konto_btns[0].click()
-            wait = WebDriverWait(driver, 10)
-            email_field = wait.until(EC.visibility_of_element_located((By.ID, "login_email_username")))
-            email_field.clear()
-            email_field.send_keys(WG_EMAIL)
-            pwd_field = driver.find_element(By.ID, "login_password")
-            pwd_field.clear()
-            pwd_field.send_keys(WG_PASSWORD)
-            driver.find_element(By.ID, "login_submit").click()
-            random_sleep(3, 5)
+            human_move_and_click(driver, konto_btns[0])
+            random_sleep(1, 2)
+
+            # Step 1: email-only screen (WG-Gesucht's newer 2-step login modal)
+            email_field = wait_for(driver, By.ID, "pre_session_email", timeout=8)
+            if email_field:
+                human_type(email_field, WG_EMAIL)
+                random_sleep(0.5, 1.2)
+                if click_visible_button(driver, "Weiter", timeout=8):
+                    # Step 2: password screen, revealed after email is accepted
+                    pwd_field = wait_for(driver, By.ID, "login_password", timeout=8)
+                    if pwd_field:
+                        human_type(pwd_field, WG_PASSWORD)
+                        random_sleep(0.5, 1.5)
+                        click_visible_button(driver, "Einloggen", timeout=8)
+                        random_sleep(3, 5)
     except Exception:
         pass
 

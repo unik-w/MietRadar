@@ -224,43 +224,52 @@ def _generate_via_gemini(system_prompt: str, user_msg: str, max_new_tokens: int)
     client = _get_gemini_client()
     model_id = os.getenv("GEMINI_MODEL", "gemini-3-flash")
 
-    # Gemini 3.x replaces the legacy thinking_budget param with thinking_level
-    # (MINIMAL/LOW/MEDIUM/HIGH) — passing both in the same request is a 400 error,
-    # and thinking_budget=0 is a Gemini 2.5-era concept. Pick the right one per model.
-    if model_id.startswith("gemini-3"):
-        level = types.ThinkingLevel.MINIMAL if "flash" in model_id else types.ThinkingLevel.LOW
-        thinking_config = types.ThinkingConfig(thinking_level=level)
-    else:
-        thinking_config = types.ThinkingConfig(thinking_budget=0)
+    def _is_truncated(resp) -> bool:
+        return bool(
+            resp is None
+            or (resp.candidates and resp.candidates[0].finish_reason == "MAX_TOKENS")
+        )
 
-    response = client.models.generate_content(
-        model=model_id,
-        contents=user_msg,
-        config=types.GenerateContentConfig(
-            system_instruction=system_prompt,
-            max_output_tokens=max_new_tokens,
-            temperature=1.0,
-            # Gemini 2.5+ "thinking" models spend part of max_output_tokens on
-            # internal reasoning by default, which can eat the whole budget
-            # for a short task like this and leave no visible text. This is a
-            # simple single-paragraph task, so keep thinking minimal/disabled.
-            # (Not all models allow budget=0 — e.g. gemini-2.5-pro requires >0 —
-            # so fall back to the default if the model rejects it.)
-            thinking_config=thinking_config,
-        ),
-    )
-    if response.candidates and response.candidates[0].finish_reason == "MAX_TOKENS" and not (response.text or "").strip():
-        # Some models don't support thinking_budget=0/MINIMAL or still burned the
-        # budget on thoughts — retry once without capping thinking tokens.
+    # Gemini 2.5+ "thinking" models spend part of max_output_tokens on internal
+    # reasoning by default, which can eat the whole budget for a short task
+    # like this and leave no visible text. Try disabling thinking first — not
+    # every model accepts thinking_budget=0 (e.g. gemini-2.5-pro requires >0,
+    # and some reject it outright with a 400), so fall back below either way.
+    try:
         response = client.models.generate_content(
             model=model_id,
             contents=user_msg,
             config=types.GenerateContentConfig(
                 system_instruction=system_prompt,
-                max_output_tokens=max_new_tokens * 4,
+                max_output_tokens=max_new_tokens,
+                temperature=1.0,
+                thinking_config=types.ThinkingConfig(thinking_budget=0),
+            ),
+        )
+    except Exception:
+        response = None
+
+    # thinking_budget=0 was rejected, or thinking/thought-signature overhead ate
+    # into the budget and cut the paragraph off mid-sentence. Newer "thinking"
+    # models (e.g. gemini-3.6-flash) can burn a large, unpredictable share of
+    # tokens on invisible reasoning even for a trivial task — the exact amount
+    # varies call to call, so keep doubling the ceiling until the visible text
+    # actually completes, rather than trusting a single fixed retry budget.
+    budget = max(max_new_tokens * 8, 1200)
+    for _ in range(4):
+        if not _is_truncated(response):
+            break
+        response = client.models.generate_content(
+            model=model_id,
+            contents=user_msg,
+            config=types.GenerateContentConfig(
+                system_instruction=system_prompt,
+                max_output_tokens=budget,
                 temperature=1.0,
             ),
         )
+        budget *= 2
+
     return (response.text or "").strip()
 
 

@@ -152,78 +152,87 @@ def scrape_search_results(driver=None):
 
 # ── Main loop ────────────────────────────────────────────────────────────────
 
-while True:
-    try:
-        sleep_time = CHECK_INTERVAL
-
-        # Login
-        driver = submit_immo.init_driver_and_login()
-
+if __name__ == "__main__":
+    while True:
         try:
-            if os.path.isfile(fname):
-                print("'immo_offer.json' file found.")
-            else:
-                print("No 'immo_offer.json' file found.")
+            sleep_time = CHECK_INTERVAL
 
-            data = scrape_search_results(driver=driver)
+            # Login
+            driver = submit_immo.init_driver_and_login()
 
-            blacklist = []
+            try:
+                if os.path.isfile(fname):
+                    print("'immo_offer.json' file found.")
+                else:
+                    print("No 'immo_offer.json' file found.")
 
-            # Already sent list (immo_diff.dat)
-            immo_diff_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "immo_diff.dat")
-            if os.path.isfile(immo_diff_path):
-                with open(immo_diff_path, 'r') as sent_file:
-                    sent_ids = [line.strip() for line in sent_file if line.strip()]
-                    blacklist.extend(sent_ids)
+                data = scrape_search_results(driver=driver)
 
-            # Manual blacklist
-            manual_bl_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "immo_blacklist.txt")
-            if os.path.isfile(manual_bl_path):
-                with open(manual_bl_path, 'r') as manual_file:
-                    manual_ids = [line.strip() for line in manual_file if line.strip() and not line.startswith('#')]
-                    blacklist.extend(manual_ids)
+                blacklist = []
 
-            print(f"Blacklist + historically sent: {len(blacklist)} items")
+                # Already sent list (immo_diff.dat)
+                immo_diff_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "immo_diff.dat")
+                if os.path.isfile(immo_diff_path):
+                    with open(immo_diff_path, 'r') as sent_file:
+                        sent_ids = [line.strip() for line in sent_file if line.strip()]
+                        blacklist.extend(sent_ids)
 
-            # Find new offers not in blacklist
-            diff_id = [eid for eid in data if eid not in blacklist]
+                # Manual blacklist
+                manual_bl_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "immo_blacklist.txt")
+                if os.path.isfile(manual_bl_path):
+                    with open(manual_bl_path, 'r') as manual_file:
+                        manual_ids = [line.strip() for line in manual_file if line.strip() and not line.startswith('#')]
+                        blacklist.extend(manual_ids)
 
-            if len(diff_id) != 0:
-                print(len(diff_id), "new offers found")
-                print("New offers:", diff_id)
-                print("Time: ", datetime.now())
+                print(f"Blacklist + historically sent: {len(blacklist)} items")
 
-                immo_sent_req_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "immo_sent_request.dat")
+                # Find new offers not in blacklist
+                diff_id = [eid for eid in data if eid not in blacklist]
 
-                for new in diff_id:
-                    print("Sending message to expose:", new)
-                    success = submit_immo.submit_app(driver, new)
+                if len(diff_id) != 0:
+                    print(len(diff_id), "new offers found")
+                    print("New offers:", diff_id)
+                    print("Time: ", datetime.now())
 
-                    # Only log as processed if message was actually sent
-                    if success:
-                        with open(immo_sent_req_path, "a") as text_file, open(immo_diff_path, "a") as text_file1:
-                            text_file.write("ID: %s \n" % new)
-                            text_file.write(str(datetime.now()) + '\n')
+                    immo_sent_req_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "immo_sent_request.dat")
+
+                    for new in diff_id:
+                        print("Sending message to expose:", new)
+                        success = submit_immo.submit_app(driver, new)
+
+                        # Log every attempted ID to the blacklist regardless of
+                        # outcome — a deliberately skipped listing (partner
+                        # platform, swap ad) will never succeed on retry, so
+                        # leaving it off the blacklist just re-scrapes and
+                        # re-skips it every cycle forever with no sleep in
+                        # between. immo_sent_request.dat (the audit log) still
+                        # only records actual successful sends.
+                        with open(immo_diff_path, "a") as text_file1:
                             text_file1.write(str(new) + '\n')
 
-                sleep_time = 0  # Skip sleep if we just processed new offers
-            else:
-                print("No new offers.")
-                print("Time: ", datetime.now())
-                sleep_time = CHECK_INTERVAL
+                        if success:
+                            with open(immo_sent_req_path, "a") as text_file:
+                                text_file.write("ID: %s \n" % new)
+                                text_file.write(str(datetime.now()) + '\n')
 
+                    sleep_time = 0  # Skip sleep if we just processed new offers
+                else:
+                    print("No new offers.")
+                    print("Time: ", datetime.now())
+                    sleep_time = CHECK_INTERVAL
+
+            finally:
+                driver.quit()  # Cleanly shut browser down after batch completes
+
+        except JSONDecodeError as e:
+            print("There was a problem with reading a json formatted object")
+            print("".join(traceback.TracebackException.from_exception(e).format()))
+            sleep_time = CHECK_INTERVAL
+        except Exception as e:
+            print(f"Unexpected error: {e}")
+            print("".join(traceback.TracebackException.from_exception(e).format()))
+            sleep_time = CHECK_INTERVAL
         finally:
-            driver.quit()  # Cleanly shut browser down after batch completes
-
-    except JSONDecodeError as e:
-        print("There was a problem with reading a json formatted object")
-        print("".join(traceback.TracebackException.from_exception(e).format()))
-        sleep_time = CHECK_INTERVAL
-    except Exception as e:
-        print(f"Unexpected error: {e}")
-        print("".join(traceback.TracebackException.from_exception(e).format()))
-        sleep_time = CHECK_INTERVAL
-    finally:
-        if sleep_time > 0:
-            print("Sleeping for", sleep_time, "seconds...")
-            time.sleep(sleep_time)
+            if sleep_time > 0:
+                print("Sleeping for", sleep_time, "seconds...")
+                time.sleep(sleep_time)

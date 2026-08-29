@@ -161,18 +161,35 @@ def ensure_logged_in(driver) -> None:
             konto_btns[0].click()
             random_sleep(1, 2)
 
+            # Step 1: email-only screen (WG-Gesucht's newer 2-step login modal)
             wait = WebDriverWait(driver, 10)
-            email_field = wait.until(EC.visibility_of_element_located((By.ID, "login_email_username")))
+            email_field = wait.until(EC.visibility_of_element_located((By.ID, "pre_session_email")))
             email_field.clear()
             email_field.send_keys(WG_EMAIL)
             random_sleep(0.3, 0.7)
 
-            pwd_field = driver.find_element(By.ID, "login_password")
+            weiter_btns = [
+                b for b in driver.find_elements(By.TAG_NAME, "button")
+                if b.text.strip() == "Weiter" and b.is_displayed()
+            ]
+            if not weiter_btns:
+                raise RuntimeError("'Weiter' button not found after entering email")
+            weiter_btns[0].click()
+            random_sleep(1.5, 2.5)
+
+            # Step 2: password screen, revealed after email is accepted
+            pwd_field = wait.until(EC.visibility_of_element_located((By.ID, "login_password")))
             pwd_field.clear()
             pwd_field.send_keys(WG_PASSWORD)
             random_sleep(0.3, 0.7)
 
-            driver.find_element(By.ID, "login_submit").click()
+            login_btns = [
+                b for b in driver.find_elements(By.TAG_NAME, "button")
+                if b.text.strip() == "Einloggen" and b.is_displayed()
+            ]
+            if not login_btns:
+                raise RuntimeError("'Einloggen' button not found after entering password")
+            login_btns[0].click()
             random_sleep(3, 5)
             print(f"  {GREEN}🔑 Logged in.{RESET}")
     except Exception as e:

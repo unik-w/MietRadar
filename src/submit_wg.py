@@ -8,6 +8,7 @@ import traceback
 from dotenv import load_dotenv
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.action_chains import ActionChains
+from selenium.webdriver.common.keys import Keys
 from selenium.common.exceptions import NoSuchElementException, TimeoutException
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
@@ -100,6 +101,26 @@ def wait_for(driver, by, value, timeout=15):
         return None
 
 
+def click_visible_button(driver, text, timeout=10):
+    """
+    Find and click the first visible <button> with exactly this text.
+
+    wg-gesucht's login modal buttons (e.g. "Weiter", "Einloggen") have no
+    id/name attributes, so they have to be matched by visible text instead.
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        candidates = [
+            b for b in driver.find_elements(By.TAG_NAME, "button")
+            if b.text.strip() == text and b.is_displayed()
+        ]
+        if candidates:
+            human_move_and_click(driver, candidates[0])
+            return True
+        time.sleep(0.3)
+    return False
+
+
 def solve_captcha_if_present(driver):
     """
     Detect a *visible* reCAPTCHA / hCaptcha and pause for manual solving.
@@ -158,6 +179,12 @@ def create_driver():
     options.add_argument("--disable-extensions")
     options.add_argument("--lang=de-DE")
     options.add_argument("--window-size=1280,900")
+    # If the process is ever killed uncleanly (e.g. a hung/forcibly-stopped run),
+    # Chrome marks the persistent profile as crashed and shows a "Restore pages?"
+    # native bubble on the next launch — this isn't part of the page DOM, so
+    # Selenium can't dismiss it, and it just sits there looking stuck. Suppress it.
+    options.add_argument("--disable-session-crashed-bubble")
+    options.add_argument("--disable-infobars")
 
     # Use a persistent profile so login session/cookies are saved between runs.
     # Stored separately from the user's regular Chrome (no conflict).
@@ -302,18 +329,25 @@ def init_driver_and_login():
                 human_move_and_click(driver, konto_btns[0])
                 random_sleep(1, 2)
 
-                email_field = wait_for(driver, By.ID, "login_email_username", timeout=8)
+                # Step 1: email-only screen (WG-Gesucht's newer 2-step login modal)
+                email_field = wait_for(driver, By.ID, "pre_session_email", timeout=8)
                 if email_field:
                     human_type(email_field, WG_EMAIL)
                     random_sleep(0.5, 1.2)
-                    pwd_field = driver.find_element(By.ID, "login_password")
-                    human_type(pwd_field, WG_PASSWORD)
-                    random_sleep(0.5, 1.5)
-                    login_btn = driver.find_element(By.ID, "login_submit")
-                    human_move_and_click(driver, login_btn)
-                    random_sleep(3, 5)   # wait for redirect after login
-                    solve_captcha_if_present(driver)
-                    print("  🔑 Logged in successfully.")
+                    if click_visible_button(driver, "Weiter", timeout=8):
+                        # Step 2: password screen, revealed after email is accepted
+                        pwd_field = wait_for(driver, By.ID, "login_password", timeout=8)
+                        if pwd_field:
+                            human_type(pwd_field, WG_PASSWORD)
+                            random_sleep(0.5, 1.5)
+                            click_visible_button(driver, "Einloggen", timeout=8)
+                            random_sleep(3, 5)   # wait for redirect after login
+                            solve_captcha_if_present(driver)
+                            print("  🔑 Logged in successfully.")
+                        else:
+                            print("  ⚠️ Password field not shown after email step.")
+                    else:
+                        print("  ⚠️ 'Weiter' button not found after entering email.")
                 else:
                     print("  ⚠️ Login form not found after clicking 'Mein Konto'.")
             else:
@@ -349,7 +383,7 @@ def submit_app(driver, ref):
         # Skip known commercial agencies / booking platforms
         if poster_name.lower() in ["housinganywhere", "uniplaces", "spotahome", "medici", "spacest"]:
             print(f"  ⏭  Skipping commercial agency/partner ad: {poster_name}")
-            return
+            return False
 
         # ── 4. Navigate to the message-sending page ──────────────────────────
         # URL format: /nachricht-senden/<full-listing-slug>
@@ -363,23 +397,12 @@ def submit_app(driver, ref):
         solve_captcha_if_present(driver)
 
         # ── 5. Security/safety tips modal (Wichtige Sicherheitstipps) ────────
-        # Try by ID first, then by button text (wg-gesucht shows this on first contact)
-        try:
-            se_btn = driver.find_element(By.ID, "sicherheit_bestaetigung")
-            human_move_and_click(driver, se_btn)
+        # The button's id has changed before (sicherheit_bestaetigung ->
+        # sec_advice_submit_button) — match on visible text instead of id so
+        # this doesn't silently break again on the next WG-Gesucht redesign.
+        if click_visible_button(driver, "Ich habe die Sicherheitstipps gelesen", timeout=5):
             random_sleep(1, 2)
-            print("  🔒 Security confirmation clicked (by ID).")
-        except NoSuchElementException:
-            try:
-                se_btn = driver.find_element(
-                    By.XPATH,
-                    "//button[contains(.,'Sicherheitstipps gelesen') or contains(.,'Ich habe die Sicherheitstipps')]"
-                )
-                human_move_and_click(driver, se_btn)
-                random_sleep(1, 2)
-                print("  🔒 Security tips modal dismissed.")
-            except NoSuchElementException:
-                pass
+            print("  🔒 Security tips modal dismissed.")
 
         # ── 6. Skip if already messaged ──────────────────────────────────────
         try:
@@ -474,6 +497,23 @@ def submit_app(driver, ref):
                 message = template.replace(" {name}", "").replace("{name}", "")
 
         print(f"  📝 Addressing message to: {poster_name or '(unknown name)'}")
+
+        # Guarantee an empty field before typing — WG-Gesucht can restore a
+        # leftover draft in this textarea (e.g. from a prior interrupted run),
+        # and .clear() alone doesn't reliably reset it on this Angular-driven
+        # form. Select-all + delete first, then verify it's actually empty —
+        # typing on top of unnoticed leftover text produces a garbled,
+        # duplicated message that still gets sent for real.
+        text_area.click()
+        random_sleep(0.2, 0.4)
+        text_area.send_keys(Keys.COMMAND, "a")
+        text_area.send_keys(Keys.DELETE)
+        text_area.clear()
+        random_sleep(0.2, 0.4)
+        if text_area.get_attribute("value").strip():
+            print("  ⚠️  Textarea still had content after clearing — aborting send to avoid a garbled message.")
+            return False
+
         # Type it out like a human would, but paced to take ~25s regardless of
         # message length (a fixed per-char delay would take 2+ minutes on long
         # messages, which is unnecessarily slow).
@@ -489,12 +529,33 @@ def submit_app(driver, ref):
             )
             human_move_and_click(driver, submit_btn)
             random_sleep(2, 3)
-            print("  ✅ Message sent successfully!")
+
+            # A click not throwing an exception doesn't mean WG-Gesucht actually
+            # accepted the message. This is an Angular SPA that doesn't fully
+            # reset DOM state between actions — a blanket page-wide search for
+            # "erfolgreich kontaktiert" can false-positive on a banner left
+            # over from an earlier, unrelated successful contact still
+            # lingering in memory. Require the specific poster's name right
+            # next to it, matching the exact pattern WG-Gesucht actually shows
+            # ("<Name> wurde erfolgreich kontaktiert!").
+            success_pattern = f"{poster_name} wurde erfolgreich kontaktiert"
+            if poster_name and success_pattern in driver.page_source:
+                print("  ✅ Message sent successfully!")
+                return True
+            elif "temporär nicht verfügbar" in driver.page_source:
+                print(f"  ❌ WG-Gesucht reported a temporary service error — message NOT sent. Current URL: {driver.current_url}")
+                return False
+            else:
+                print(f"  ❌ Send click completed but no confirmation banner found for '{poster_name}' — message was NOT confirmed sent. Current URL: {driver.current_url}")
+                return False
         except NoSuchElementException:
             print("  ❌ Submit button not found!")
+            return False
 
     except FileNotFoundError:
         print("  ❌ message.txt not found!")
+        return False
     except Exception as e:
         print(f"  ❌ Unexpected error: {e}")
         print("".join(traceback.TracebackException.from_exception(e).format()))
+        return False

@@ -139,6 +139,8 @@ def create_driver():
     options.add_argument("--disable-extensions")
     options.add_argument("--lang=de-DE")
     options.add_argument("--window-size=1280,900")
+    options.add_argument("--disable-session-crashed-bubble")
+    options.add_argument("--disable-infobars")
 
     # Separate profile directory from WG bot
     profile_dir = os.path.abspath(os.path.join(
@@ -302,24 +304,22 @@ def extract_listing_info(driver, expose_url):
             pass
 
         # -- Extract description from each named section --
-        # Real IS24 structure (from DOM inspection):
-        #   <h4 class="is24qa-objektbeschreibung-label ...">Objektbeschreibung</h4>
-        #   <div class="is24-text margin-bottom is24-long-text-attribute">...</div>
+        # IS24 redesigned this page — the old is24qa-* label classes no longer
+        # exist. Current structure (re-verified live):
+        #   <h4 class="padding-top-l">Kosten / Details zur WG / Ausstattung</h4>
+        #   <div class="criteriagroup print-two-columns">...structured key-value text...</div>
+        # There's no dedicated free-text "Objektbeschreibung" field in this
+        # layout for every listing — some posters simply don't fill one in —
+        # so this pulls whatever structured facts ARE present (price
+        # breakdown, WG size, amenities) as context for the LLM instead.
         desc_parts = []
 
-        SECTIONS = [
-            ("h4.is24qa-objektbeschreibung-label", "Objektbeschreibung"),
-            ("h4.is24qa-ausstattung-label",        "Ausstattung"),
-            ("h4.is24qa-lage-label",               "Lage"),
-            ("h4.is24qa-sonstiges-label",          "Sonstiges"),
-        ]
-
-        for header_sel, section_name in SECTIONS:
+        headers = driver.find_elements(By.CSS_SELECTOR, "h4.padding-top-l")
+        for header in headers:
             try:
-                header = driver.find_element(By.CSS_SELECTOR, header_sel)
-                # Content is the immediately following sibling div
-                content_div = header.find_element(By.XPATH, "following-sibling::div[1]")
-                text = content_div.text.strip()
+                section_name = header.text.strip()
+                content = header.find_element(By.XPATH, "following-sibling::*[1]")
+                text = content.text.strip()
                 if text and len(text) > 15:
                     desc_parts.append(f"--- {section_name} ---\n{text}")
             except NoSuchElementException:
@@ -327,16 +327,16 @@ def extract_listing_info(driver, expose_url):
             except Exception:
                 continue
 
-        # Fallback: any div with is24-long-text-attribute class
-        if not desc_parts:
-            try:
-                blocks = driver.find_elements(By.CSS_SELECTOR, "div.is24-long-text-attribute")
-                for block in blocks:
-                    text = block.text.strip()
-                    if text and len(text) > 30:
-                        desc_parts.append(text)
-            except Exception:
-                pass
+        # Any free-text paragraph, if the poster did write one (class name
+        # varies — this is a generic fallback, not tied to a specific label)
+        try:
+            blocks = driver.find_elements(By.CSS_SELECTOR, "div.is24-long-text-attribute, p.is24-long-text-attribute")
+            for block in blocks:
+                text = block.text.strip()
+                if text and len(text) > 30:
+                    desc_parts.append(f"--- Beschreibung ---\n{text}")
+        except Exception:
+            pass
 
         info["description"] = "\n\n".join(desc_parts)
 
@@ -471,10 +471,13 @@ def submit_app(driver, expose_id):
             )
 
         # ── Fill form fields while LLM runs ──────────────────────────────────
-        # Salutation dropdown
+        # Salutation dropdown — current page only exposes name="salutation"
+        # (no id), so try by id first and fall back to the name selector
+        # instead of relying on a falsy return value find_element never gives.
         try:
-            sal_dropdown = driver.find_element(By.ID, "salutation")
-            if not sal_dropdown:
+            try:
+                sal_dropdown = driver.find_element(By.ID, "salutation")
+            except NoSuchElementException:
                 sal_dropdown = driver.find_element(By.CSS_SELECTOR, "select[name*='salutation'], #contactForm-salutation")
             for option in sal_dropdown.find_elements(By.TAG_NAME, "option"):
                 if IMMO_SALUTATION.lower() in option.text.lower():

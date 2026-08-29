@@ -112,87 +112,97 @@ def scrape_site(driver=None):
     return data
 
 
-while True:
-    try:
-        sleep_time = CHECK_INTERVAL
-        
-        # Read the environment / logic loop
-        driver = submit_wg.init_driver_and_login()
-        
+if __name__ == "__main__":
+    while True:
         try:
-            if os.path.isfile(fname):
-                print("'wg_offer.json' file found.")
-            else:
-                print("No 'wg_offer.json' file found.")
+            sleep_time = CHECK_INTERVAL
+        
+            # Read the environment / logic loop
+            driver = submit_wg.init_driver_and_login()
+        
+            try:
+                if os.path.isfile(fname):
+                    print("'wg_offer.json' file found.")
+                else:
+                    print("No 'wg_offer.json' file found.")
                 
-            data = scrape_site(driver=driver)
+                data = scrape_site(driver=driver)
 
-            blacklist = []
+                blacklist = []
             
-            # Already sent list (wg_diff.dat)
-            # Prevents re-opening Chrome for listings we've successfully messaged in the past
-            wg_diff_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "wg_diff.dat")
-            if os.path.isfile(wg_diff_path):
-                with open(wg_diff_path, 'r') as sent_file:
-                    sent_ids = [line.strip() for line in sent_file if line.strip()]
-                    blacklist.extend(sent_ids)
+                # Already sent list (wg_diff.dat)
+                # Prevents re-opening Chrome for listings we've successfully messaged in the past
+                wg_diff_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "wg_diff.dat")
+                if os.path.isfile(wg_diff_path):
+                    with open(wg_diff_path, 'r') as sent_file:
+                        sent_ids = [line.strip() for line in sent_file if line.strip()]
+                        blacklist.extend(sent_ids)
                     
-            # User's manual text-based blacklist
-            manual_bl_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "wg_blacklist.txt")
-            if os.path.isfile(manual_bl_path):
-                with open(manual_bl_path, 'r') as manual_file:
-                    # Strip out whitespace and ignore commented/empty lines
-                    manual_ids = [line.strip() for line in manual_file if line.strip() and not line.startswith('#')]
-                    blacklist.extend(manual_ids)
+                # User's manual text-based blacklist
+                manual_bl_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "wg_blacklist.txt")
+                if os.path.isfile(manual_bl_path):
+                    with open(manual_bl_path, 'r') as manual_file:
+                        # Strip out whitespace and ignore commented/empty lines
+                        manual_ids = [line.strip() for line in manual_file if line.strip() and not line.startswith('#')]
+                        blacklist.extend(manual_ids)
             
-            print(f"Blacklist + historically sent: {len(blacklist)} items")
+                print(f"Blacklist + historically sent: {len(blacklist)} items")
 
-            # Check new findings against the blacklist (both exact URL and just ID)
-            diff_id = []
-            for item in data:
-                try:
-                    # Item looks like /wg-zimmer-in-Muenchen...12345.html
-                    item_id = item.split('.')[-2]
-                except Exception:
-                    item_id = None
+                # Check new findings against the blacklist (both exact URL and just ID)
+                diff_id = []
+                for item in data:
+                    try:
+                        # Item looks like /wg-zimmer-in-Muenchen...12345.html
+                        item_id = item.split('.')[-2]
+                    except Exception:
+                        item_id = None
                     
-                if item not in blacklist and item_id not in blacklist:
-                    diff_id.append(item)
-            if len(diff_id) != 0:
-                print(len(diff_id), "new offers found")
-                print("New offers id:", diff_id)
-                print("Time: ", datetime.now())
+                    if item not in blacklist and item_id not in blacklist:
+                        diff_id.append(item)
+                if len(diff_id) != 0:
+                    print(len(diff_id), "new offers found")
+                    print("New offers id:", diff_id)
+                    print("Time: ", datetime.now())
                 
-                for new in diff_id:
-                    print("Sending message to: ", new)
-                    submit_wg.submit_app(driver, new)
-                    
-                    # Log as processed instantly, so if we crash or skip (e.g. HousingAnywhere), 
-                    # we don't ever revisit this ID in the future.
-                    wg_sent_req_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "wg_sent_request.dat")
-                    with open(wg_sent_req_path, "a") as text_file, open(wg_diff_path, "a") as text_file1:
-                        text_file.write("ID: %s \n" % new)
-                        text_file.write(str(datetime.now()) + '\n')
-                        text_file1.write(str(new) + '\n')
+                    for new in diff_id:
+                        print("Sending message to: ", new)
+                        success = submit_wg.submit_app(driver, new)
+
+                        # Blacklist every attempted ID regardless of outcome, so
+                        # we don't ever revisit it in the future — but only
+                        # record it in the sent-audit log if it was actually
+                        # confirmed sent. Logging every attempt as "sent"
+                        # unconditionally (the old behaviour) made the audit
+                        # trail claim messages went out that never did.
+                        wg_sent_req_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "wg_sent_request.dat")
+                        with open(wg_diff_path, "a") as text_file1:
+                            text_file1.write(str(new) + '\n')
+
+                        if success:
+                            with open(wg_sent_req_path, "a") as text_file:
+                                text_file.write("ID: %s \n" % new)
+                                text_file.write(str(datetime.now()) + '\n')
+                        else:
+                            print(f"  ⚠️  Not logged as sent — send was not confirmed for {new}.")
                         
-                sleep_time = 0  # Skip sleep if we just processed new offers
-            else:
-                print("No new offers.")
-                print("Time: ", datetime.now())
-                sleep_time = CHECK_INTERVAL
+                    sleep_time = 0  # Skip sleep if we just processed new offers
+                else:
+                    print("No new offers.")
+                    print("Time: ", datetime.now())
+                    sleep_time = CHECK_INTERVAL
                 
-        finally:
-            driver.quit()  # Cleanly shut browser down after batch completes
+            finally:
+                driver.quit()  # Cleanly shut browser down after batch completes
 
-    except JSONDecodeError as e:
-        print("There was a problem with reading a json formatted object")
-        print("".join(traceback.TracebackException.from_exception(e).format()))
-        sleep_time = CHECK_INTERVAL
-    except Exception as e:
-        print(f"Unexpected error: {e}")
-        print("".join(traceback.TracebackException.from_exception(e).format()))
-        sleep_time = CHECK_INTERVAL
-    finally:
-        if sleep_time > 0:
-            print("Sleeping for", sleep_time, "seconds...")
-            time.sleep(sleep_time)
+        except JSONDecodeError as e:
+            print("There was a problem with reading a json formatted object")
+            print("".join(traceback.TracebackException.from_exception(e).format()))
+            sleep_time = CHECK_INTERVAL
+        except Exception as e:
+            print(f"Unexpected error: {e}")
+            print("".join(traceback.TracebackException.from_exception(e).format()))
+            sleep_time = CHECK_INTERVAL
+        finally:
+            if sleep_time > 0:
+                print("Sleeping for", sleep_time, "seconds...")
+                time.sleep(sleep_time)
